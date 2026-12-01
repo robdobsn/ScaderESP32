@@ -21,3 +21,6 @@ CONFIG_ETH_DMA_TX_BUFFER_NUM=4
 CONFIG_LWIP_MAX_SOCKETS=16
 CONFIG_LWIP_MAX_ACTIVE_TCP=16
 CONFIG_LWIP_MAX_LISTENING_TCP=4
+
+# Ethernet diagnostics: packet counters for NetworkSystem EthDiag (scadercellarout investigation)
+CONFIG_LWIP_STATS=y

@@ -440,6 +440,10 @@ void ScaderLocks::appendStatusBodyHash(std::vector<uint8_t>& stateHash)
     // Add RFID tag list length to the hash
     uint8_t tagListLen = _tagReadQueue.count();
     stateHash.push_back(tagListLen);
+
+    // Add bell pressed state so a bell press is published immediately
+    if (_bellPressedPin >= 0)
+        stateHash.push_back(digitalRead(_bellPressedPin) == _bellPressedPinLevel ? 1 : 0);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////

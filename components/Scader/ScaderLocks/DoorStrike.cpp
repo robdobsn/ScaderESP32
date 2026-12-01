@@ -192,7 +192,7 @@ bool DoorStrike::getStatus(DoorLockedEnum& lockedEnum, DoorOpenSense& openSense,
 
 void DoorStrike::getStatusHash(std::vector<uint8_t>& stateHash) const
 {
-    stateHash.clear();
+    // Append only - the caller owns the hash and may have added other doors/modules already
     DoorLockedEnum lockedEnum = DoorLockedEnum::LockStateUnknown;
     DoorOpenSense openSense = DoorOpenSense::DoorSenseUnknown;
     uint32_t timeBeforeRelock = 0;

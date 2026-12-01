@@ -80,6 +80,7 @@ private:
 
     // State change timing
     uint32_t _lastStateChangeMs = 0;
+    std::vector<uint8_t> _lastStateHash;
     static const uint32_t MIN_TIME_BETWEEN_STATE_HASH_CHANGES_MS = 330;
 
     // Debug

@@ -443,22 +443,25 @@ String DoorOpener::getStatusJSON(bool includeBraces) const
 
 void DoorOpener::getStatusHash(std::vector<uint8_t>& stateHash)
 {
-    // Check if time to update state hash
-    if (!Raft::isTimeout(millis(), _lastStateChangeMs, MIN_TIME_BETWEEN_STATE_HASH_CHANGES_MS))
-        return;
-    _lastStateChangeMs = millis();
-
-    // Add state
-    stateHash.clear();
-    stateHash.push_back(_motorMechanism.isMotorActive() ? 1 : 0);
-    stateHash.push_back(_inEnabled ? 1 : 0);
-    stateHash.push_back(_outEnabled ? 1 : 0);
-    stateHash.push_back(_conservatoryButton.isButtonPressed() ? 1 : 0);
-    stateHash.push_back(_consvPIRChangeDetector.getState() ? 1 : 0);
-    stateHash.push_back(_isKitchenPIRActive ? 1 : 0);
-    stateHash.push_back(calcTimeBeforeCloseSecs() & 0xFF);
-    stateHash.push_back(int(_motorMechanism.getMeasuredAngleDegs()) & 0xff);
-    stateHash.push_back(_doorOpenAngleDegs & 0xff);
-    stateHash.push_back(_doorClosedAngleDegs & 0xff);
-    stateHash.push_back(getOpenerState());
+    // Rate-limit how often the hash can change. Between updates append the previous
+    // snapshot (never nothing) - appending nothing made the hash alternate between
+    // empty and full, so every check looked like a change and published continuously.
+    // Append only: the caller owns the hash (it may hold other modules' state).
+    if (Raft::isTimeout(millis(), _lastStateChangeMs, MIN_TIME_BETWEEN_STATE_HASH_CHANGES_MS))
+    {
+        _lastStateChangeMs = millis();
+        _lastStateHash.clear();
+        _lastStateHash.push_back(_motorMechanism.isMotorActive() ? 1 : 0);
+        _lastStateHash.push_back(_inEnabled ? 1 : 0);
+        _lastStateHash.push_back(_outEnabled ? 1 : 0);
+        _lastStateHash.push_back(_conservatoryButton.isButtonPressed() ? 1 : 0);
+        _lastStateHash.push_back(_consvPIRChangeDetector.getState() ? 1 : 0);
+        _lastStateHash.push_back(_isKitchenPIRActive ? 1 : 0);
+        _lastStateHash.push_back(calcTimeBeforeCloseSecs() & 0xFF);
+        _lastStateHash.push_back(int(_motorMechanism.getMeasuredAngleDegs()) & 0xff);
+        _lastStateHash.push_back(_doorOpenAngleDegs & 0xff);
+        _lastStateHash.push_back(_doorClosedAngleDegs & 0xff);
+        _lastStateHash.push_back(getOpenerState());
+    }
+    stateHash.insert(stateHash.end(), _lastStateHash.begin(), _lastStateHash.end());
 }

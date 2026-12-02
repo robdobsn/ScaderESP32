@@ -54,7 +54,7 @@
                         "params": {
                             "unitsPerRot": 360,
                             "stepsPerRot": 3600,
-                            "maxSpeedUps": 10,
+                            "maxSpeedUps": 15,
                             "maxAccUps2": 10
                         },
                         "driver": {

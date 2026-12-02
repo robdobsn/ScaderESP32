@@ -64,10 +64,19 @@ void DoorOpener::setup(DeviceManager* pDevMan, RaftJsonIF& config)
 
     // Get motor current threshold
     float maxMotorCurrentAmps = config.getDouble("MaxMotorCurrentAmps", 0.1);
+    _normalMotorCurrentAmps = maxMotorCurrentAmps;
+
+    // Two-stage close (see DoorOpener.h)
+    _closeFinalDegs = config.getDouble("CloseFinalDegs", _closeFinalDegs);
+    _closeFinalSpeedDegsPerSec = config.getDouble("CloseFinalSpeedDegsPerSec", _closeFinalSpeedDegsPerSec);
+    _closeFinalCurrentAmps = config.getDouble("CloseFinalCurrentAmps", _closeFinalCurrentAmps);
+    _closeOvershootDegs = config.getDouble("CloseOvershootDegs", _closeOvershootDegs);
 
     // Force offset
     float forceOffsetN = config.getDouble("ForceOffsetN", 0.0);
     float forceThresholdN = config.getDouble("ForceThresholdN", 0.0);
+    _normalForceThresholdN = forceThresholdN;
+    _closeFinalForceThresholdN = config.getDouble("CloseFinalForceThresholdN", _closeFinalForceThresholdN);
 
     // Read from non-volatile storage
     readFromNVS();
@@ -85,6 +94,9 @@ void DoorOpener::setup(DeviceManager* pDevMan, RaftJsonIF& config)
     LOG_I(MODULE_PREFIX, "setup DoorClosedAngle %ddegs DoorOpenAngle %ddegs DoorTimeToOpen %ds DoorRemainOpenTime %ds DoorMoveSpeed %.2fdegs/s", 
                 _doorClosedAngleDegs, _doorOpenAngleDegs, _doorTimeToOpenSecs, _doorRemainOpenTimeSecs, 
                 _motorMechanism.getMotorSpeedDegsPerSec());
+    LOG_I(MODULE_PREFIX, "setup close final stage last %.1fdegs speed %.1fdegs/s current %.2fA (normal %.2fA) overshoot %.1fdegs forceThreshold %.1fN",
+                _closeFinalDegs, _closeFinalSpeedDegsPerSec, _closeFinalCurrentAmps, _normalMotorCurrentAmps, _closeOvershootDegs,
+                _closeFinalForceThresholdN);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -121,6 +133,17 @@ void DoorOpener::loop()
     // Service door state
     serviceDoorState();
 
+    // Fully closed or open (however it got there) clears the close retries
+    if ((getOpenerState() == DOOR_STATE_CLOSED) || (getOpenerState() == DOOR_STATE_OPEN))
+        _closeRetries = 0;
+
+    // The higher final-stage current only applies while closing
+    if ((getOpenerState() != DOOR_STATE_CLOSING) && _finalCurrentApplied)
+    {
+        _closingFinalStage = false;
+        restoreNormalCurrent();
+    }
+
     // Update UI button label
     String buttonLabel;
     switch(getOpenerState())
@@ -134,6 +157,7 @@ void DoorOpener::loop()
             break;
         case DOOR_STATE_AJAR:
         case DOOR_STATE_OPEN:
+        case DOOR_STATE_OBSTRUCTED:
             buttonLabel = "Close";
             break;
     }
@@ -178,6 +202,11 @@ void DoorOpener::loop()
 
 void DoorOpener::startDoorOpening(String debugMsg)
 {
+    // A new opening (a trigger, button or API) starts afresh
+    _closeRetries = 0;
+    _closingFinalStage = false;
+    restoreNormalCurrent();
+
     // Initiate door opening
     _motorMechanism.moveToAngleDegs(_doorOpenAngleDegs);
     setOpenerState(DOOR_STATE_OPENING, debugMsg + " (go-to-angle " + String(_doorOpenAngleDegs) + ")");
@@ -185,14 +214,49 @@ void DoorOpener::startDoorOpening(String debugMsg)
 
 void DoorOpener::startDoorClosing(String debugMsg)
 {
-    // Increment angle by a small amount to ensure the door is fully closed
-    float requiredDoorAngleDegs = _doorClosedAngleDegs < _doorOpenAngleDegs ? 
-                    _doorClosedAngleDegs - DOOR_CLOSED_ANGLE_ADDITIONAL_DEGS : 
-                    _doorClosedAngleDegs + DOOR_CLOSED_ANGLE_ADDITIONAL_DEGS;
-        
-    // Initiate door closing
-    _motorMechanism.moveToAngleDegs(requiredDoorAngleDegs);
-    setOpenerState(DOOR_STATE_CLOSING, debugMsg + " (go-to-angle " + String(requiredDoorAngleDegs) + ")");
+    // Already within the final stage distance - go straight to the final approach
+    float curAngleDegs = _motorMechanism.getMeasuredAngleDegs();
+    if (calcDegreesFromClosed(curAngleDegs) <= _closeFinalDegs + 1)
+    {
+        startCloseFinalStage(debugMsg);
+        return;
+    }
+
+    // First stage: normal speed and current to the start of the final approach
+    float stageAngleDegs = _doorClosedAngleDegs < _doorOpenAngleDegs ?
+                    _doorClosedAngleDegs + _closeFinalDegs : _doorClosedAngleDegs - _closeFinalDegs;
+    _closingFinalStage = false;
+    restoreNormalCurrent();
+    _motorMechanism.moveToAngleDegs(stageAngleDegs);
+    setOpenerState(DOOR_STATE_CLOSING, debugMsg + " (stage 1 go-to-angle " + String(stageAngleDegs, 1) + ")");
+}
+
+void DoorOpener::startCloseFinalStage(const String& debugMsg)
+{
+    // Final approach: slower (more torque) with more current, aimed past the closed angle so it pushes the door
+    // fully shut against the jamb friction
+    float finalAngleDegs = _doorClosedAngleDegs < _doorOpenAngleDegs ?
+                    _doorClosedAngleDegs - _closeOvershootDegs : _doorClosedAngleDegs + _closeOvershootDegs;
+    _closingFinalStage = true;
+    if (_closeFinalCurrentAmps > 0)
+        _motorMechanism.setMaxMotorCurrentAmps(_closeFinalCurrentAmps);
+    if (_closeFinalForceThresholdN > 0)
+        _motorMechanism.setForceThresholdN(_closeFinalForceThresholdN);
+    _finalCurrentApplied = true;
+    _motorMechanism.moveToAngleDegs(finalAngleDegs, _closeFinalSpeedDegsPerSec);
+    setOpenerState(DOOR_STATE_CLOSING, debugMsg + " (final stage go-to-angle " + String(finalAngleDegs, 1) +
+                " at " + String(_closeFinalSpeedDegsPerSec, 1) + "degs/s " + String(_closeFinalCurrentAmps, 2) + "A cutoff " + 
+                String(_closeFinalForceThresholdN, 1) + "N)");
+}
+
+void DoorOpener::restoreNormalCurrent()
+{
+    if (!_finalCurrentApplied)
+        return;
+    if (_closeFinalCurrentAmps > 0)
+        _motorMechanism.setMaxMotorCurrentAmps(_normalMotorCurrentAmps);
+    _motorMechanism.setForceThresholdN(_normalForceThresholdN);
+    _finalCurrentApplied = false;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -203,6 +267,8 @@ void DoorOpener::doorStopAndDisable(String debugMsg)
 {
     // WebUI command
     _motorMechanism.stop();
+    _closingFinalStage = false;
+    restoreNormalCurrent();
     setOpenerState(DOOR_STATE_AJAR, debugMsg);
 }
 
@@ -236,7 +302,8 @@ void DoorOpener::onConservatoryButtonPressed(int isActive, uint32_t timeSinceLas
         {
             case DOOR_STATE_AJAR:
             case DOOR_STATE_CLOSED:
-                // When closed or ajar - open fully
+            case DOOR_STATE_OBSTRUCTED:
+                // When closed, ajar or obstructed - open fully
                 startDoorOpening("onConservatoryButtonPressed door opening");
                 break;
             case DOOR_STATE_OPENING:
@@ -262,7 +329,8 @@ void DoorOpener::onConservatoryPIRChanged(bool isActive, uint32_t timeSinceLastC
     LOG_I(MODULE_PREFIX, "onConservatoryPIRChanged %s", isActive ? "Y" : "N");
 
     // Check for currently closed or ajar, PIR active and in enabled
-    if (((getOpenerState() == DOOR_STATE_CLOSED) || (getOpenerState() == DOOR_STATE_AJAR)) && isActive && _inEnabled)
+    if (((getOpenerState() == DOOR_STATE_CLOSED) || (getOpenerState() == DOOR_STATE_AJAR) ||
+            (getOpenerState() == DOOR_STATE_OBSTRUCTED)) && isActive && _inEnabled)
     {
         // Open the door
         startDoorOpening("onConservatoryPIRChanged door opening");
@@ -279,7 +347,8 @@ void DoorOpener::onKitchenPIRChanged(bool isActive)
     LOG_I(MODULE_PREFIX, "onKitchenPIRChanged %s", isActive ? "Y" : "N");
 
     // Check for currently closed or ajar, PIR active and out enabled
-    if (((getOpenerState() == DOOR_STATE_CLOSED) || (getOpenerState() == DOOR_STATE_AJAR)) && isActive && _outEnabled)
+    if (((getOpenerState() == DOOR_STATE_CLOSED) || (getOpenerState() == DOOR_STATE_AJAR) ||
+            (getOpenerState() == DOOR_STATE_OBSTRUCTED)) && isActive && _outEnabled)
     {
         // Open the door
         startDoorOpening("onKitchenPIRChanged door opening");
@@ -312,7 +381,9 @@ void DoorOpener::onOpenCloseToggleChanged(bool isActive)
             break;
         case DOOR_STATE_AJAR:
         case DOOR_STATE_OPEN:
-            // When open or ajar - close
+        case DOOR_STATE_OBSTRUCTED:
+            // When open, ajar or obstructed - close (a manual close gets the full number of retries)
+            _closeRetries = 0;
             startDoorClosing("onOpenCloseToggleChanged door closing");
             break;
     }
@@ -353,18 +424,78 @@ void DoorOpener::serviceDoorState()
             // Check if reached open position
             if (_motorMechanism.isNearTargetAngle(_doorOpenAngleDegs, DOOR_OPEN_ANGLE_TOLERANCE_DEGS, -100))
                 setOpenerState(DOOR_STATE_OPEN, "serviceDoorState door at open pos");
-            // Check if motor has stopped moving for some time
-            else if (_motorMechanism.isStoppedForTimeMs(1000))
-                setOpenerState(DOOR_STATE_AJAR, "serviceDoorState door stopped opening");
+            // Force cutoff stopped the motor - wait for the door to be left alone
+            else if (_motorMechanism.getAndClearForceStopEvent())
+                enterObstructed(true, "serviceDoorState force cutoff while opening");
+            // The move finished (the motor's own busy flag, not a measured speed: the motor runs at its axis
+            // maximum, which can be well below the requested speed) without reaching open
+            else if (_motorMechanism.isMotionIdleForMs(MOTION_IDLE_MS))
+                setOpenerState(DOOR_STATE_AJAR, "serviceDoorState door stopped opening at " + 
+                            String(_motorMechanism.getMeasuredAngleDegs(), 1));
             break;
         case DOOR_STATE_CLOSING:
-            // Check if reached closed position
-            if (_motorMechanism.isNearTargetAngle(_doorClosedAngleDegs, 100, -DOOR_CLOSED_ANGLE_TOLERANCE_DEGS))
+            // Check if reached closed position - in the final stage the push (with the higher current) continues
+            // until the move ends so the door is pushed fully shut against the jamb friction
+            if (!_closingFinalStage && 
+                        _motorMechanism.isNearTargetAngle(_doorClosedAngleDegs, 100, -DOOR_CLOSED_ANGLE_TOLERANCE_DEGS))
                 setOpenerState(DOOR_STATE_CLOSED, "serviceDoorState door at closed pos");
-            // Check if motor has stopped moving for some time
-            else if (_motorMechanism.isStoppedForTimeMs(1000))
-                setOpenerState(DOOR_STATE_AJAR, "serviceDoorState door stopped closing");
+            // Force cutoff stopped the motor - wait for the door to be left alone
+            else if (_motorMechanism.getAndClearForceStopEvent())
+                enterObstructed(true, "serviceDoorState force cutoff while closing" + 
+                            String(_closingFinalStage ? " (final stage)" : ""));
+            // The first stage finished - start the final approach
+            else if (!_closingFinalStage && _motorMechanism.isMotionIdleForMs(MOTION_IDLE_MS))
+                startCloseFinalStage("serviceDoorState close stage 1 done at " + 
+                            String(_motorMechanism.getMeasuredAngleDegs(), 1));
+            // The final approach finished at closed
+            else if (_motorMechanism.isMotionIdleForMs(MOTION_IDLE_MS) && 
+                        _motorMechanism.isNearTargetAngle(_doorClosedAngleDegs, 100, -DOOR_CLOSED_ANGLE_TOLERANCE_DEGS))
+                setOpenerState(DOOR_STATE_CLOSED, "serviceDoorState door closed at " + 
+                            String(_motorMechanism.getMeasuredAngleDegs(), 1));
+            // The final approach finished short of closed (e.g. a small obstruction)
+            else if (_motorMechanism.isMotionIdleForMs(MOTION_IDLE_MS))
+                enterObstructed(false, "serviceDoorState door stopped closing at " + 
+                            String(_motorMechanism.getMeasuredAngleDegs(), 1));
             break;
+        case DOOR_STATE_OBSTRUCTED:
+        {
+            // Moved to closed or open by hand
+            if (_motorMechanism.isNearTargetAngle(_doorClosedAngleDegs, 100, -DOOR_CLOSED_ANGLE_TOLERANCE_DEGS))
+            {
+                setOpenerState(DOOR_STATE_CLOSED, "serviceDoorState obstructed door closed manually");
+                break;
+            }
+            if (_motorMechanism.isNearTargetAngle(_doorOpenAngleDegs, DOOR_OPEN_ANGLE_TOLERANCE_DEGS, -100))
+            {
+                setOpenerState(DOOR_STATE_OPEN, "serviceDoorState obstructed door opened manually");
+                break;
+            }
+            // Restart the settle time whenever the door moves
+            float angleDegs = _motorMechanism.getMeasuredAngleDegs();
+            if (std::abs(angleDegs - _obstructedLastAngleDegs) > OBSTRUCTED_STILL_DEGS)
+            {
+                _obstructedLastAngleDegs = angleDegs;
+                _obstructedStillSinceMs = millis();
+            }
+            // Retry the close once the door has been still for the settle time
+            if (!_obstructedGaveUp && Raft::isTimeout(millis(), _obstructedStillSinceMs, _obstructedSettleMs) &&
+                        (_inEnabled || _outEnabled))
+            {
+                if (_closeRetries < MAX_CLOSE_RETRIES)
+                {
+                    _closeRetries++;
+                    startDoorClosing("serviceDoorState obstructed - close retry " + String(_closeRetries) + 
+                                " of " + String(MAX_CLOSE_RETRIES));
+                }
+                else
+                {
+                    _obstructedGaveUp = true;
+                    LOG_W(MODULE_PREFIX, "serviceDoorState obstructed at %.1f - gave up after %d close retries",
+                                angleDegs, (int)_closeRetries);
+                }
+            }
+            break;
+        }
         case DOOR_STATE_OPEN:
             // Check if the door is closing (manually)
             if (!_motorMechanism.isNearTargetAngle(_doorOpenAngleDegs, DOOR_OPEN_ANGLE_TOLERANCE_DEGS, -100))
@@ -376,6 +507,19 @@ void DoorOpener::serviceDoorState()
             }
             break;
     }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Enter obstructed state (see DoorOpener.h)
+/////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+void DoorOpener::enterObstructed(bool forceStop, const String& debugMsg)
+{
+    _obstructedSettleMs = forceStop ? OBSTRUCTED_FORCE_SETTLE_MS : OBSTRUCTED_RETRY_SETTLE_MS;
+    _obstructedLastAngleDegs = _motorMechanism.getMeasuredAngleDegs();
+    _obstructedStillSinceMs = millis();
+    _obstructedGaveUp = false;
+    setOpenerState(DOOR_STATE_OBSTRUCTED, debugMsg + " (close retries so far " + String(_closeRetries) + ")");
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -432,6 +576,7 @@ String DoorOpener::getStatusJSON(bool includeBraces) const
     json += ",\"measuredForceN\":" + String(_motorMechanism.getMeasuredForceN());
     json += ",\"forceOffsetN\":" + String(_motorMechanism.getForceOffsetN());
     json += ",\"forceThresholdN\":" + String(_motorMechanism.getForceThresholdN());
+    json += ",\"closeRetries\":" + String(_closeRetries);
     if (includeBraces)
         json = "{" + json + "}";
     return json;
@@ -462,6 +607,7 @@ void DoorOpener::getStatusHash(std::vector<uint8_t>& stateHash)
         _lastStateHash.push_back(_doorOpenAngleDegs & 0xff);
         _lastStateHash.push_back(_doorClosedAngleDegs & 0xff);
         _lastStateHash.push_back(getOpenerState());
+        _lastStateHash.push_back(_closeRetries & 0xff);
     }
     stateHash.insert(stateHash.end(), _lastStateHash.begin(), _lastStateHash.end());
 }

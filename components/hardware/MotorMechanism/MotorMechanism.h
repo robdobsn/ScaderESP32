@@ -13,6 +13,8 @@
 #include "MotorControl.h"
 #include "BusSerial.h"
 #include "MovingRate.h"
+#include "SimpleMovingAverage.h"
+#include "RaftUtils.h"
 #include "DeviceManager.h"
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -55,6 +57,7 @@ public:
         LOG_I(MODULE_PREFIX, "setForceOffsetAndThreshold forceOffsetN %.2f forceThresholdN %.2f",
               forceOffsetN, forceThresholdN);
     }
+    void setForceThresholdN(float forceThresholdN) { _forceThresholdN = forceThresholdN; }
     float getForceOffsetN() const { return _forceOffsetN; }
     float getForceThresholdN() const { return _forceThresholdN; }
 
@@ -78,6 +81,20 @@ public:
 
     // Check if motor has stopped for more than a given time (ms)
     bool isStoppedForTimeMs(uint32_t timeMs, float expectedMotorSpeedDegsPerSec = 0) const;
+
+    // Check if the motor has been idle (no motion in progress) for at least timeMs since the last move started
+    bool isMotionIdleForMs(uint32_t timeMs) const
+    {
+        return !isMotorActive() && Raft::isTimeout(millis(), _lastMotorActiveMs, timeMs);
+    }
+
+    // Check (and clear) whether the force cutoff has stopped the motor since the last move started
+    bool getAndClearForceStopEvent()
+    {
+        bool wasStopped = _forceStopEvent;
+        _forceStopEvent = false;
+        return wasStopped;
+    }
 
     // Get measured force
     float getMeasuredForceN() const
@@ -108,8 +125,17 @@ private:
     float _measuredDoorAngleDegs = 0;
     MovingRate<5, float, float> _measuredDoorSpeedDegsPerSec;
 
-    // Raw force (newtons)
+    // Raw force (newtons) - short moving average of the samples, for display
     float _rawForceN = 0;
+    SimpleMovingAverage<5, float, float> _rawForceAvg;
+
+    // Force cutoff: consecutive samples over the threshold needed to stop the motor, and a flag set when it does
+    static const uint32_t FORCE_TRIP_SAMPLES = 2;
+    uint32_t _forceOverThresholdCount = 0;
+    volatile bool _forceStopEvent = false;
+
+    // Time the motor was last active (or a move was started)
+    uint32_t _lastMotorActiveMs = 0;
 
     // Force offset and threshold (newtons)
     float _forceOffsetN = 0;

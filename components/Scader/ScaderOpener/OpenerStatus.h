@@ -124,6 +124,7 @@ public:
         DOOR_STATE_OPENING,
         DOOR_STATE_OPEN,
         DOOR_STATE_CLOSING,
+        DOOR_STATE_OBSTRUCTED,      // a move was stopped (force cutoff) or a close stopped short: see DoorOpener
     };
 
     String getOpenerStateStr(DoorOpenerState doorState) const
@@ -140,6 +141,8 @@ public:
                 return "Open";
             case DOOR_STATE_CLOSING:
                 return "Closing";
+            case DOOR_STATE_OBSTRUCTED:
+                return "Obstructed";
         }
         return "Unknown";
     }

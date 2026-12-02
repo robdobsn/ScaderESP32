@@ -162,12 +162,23 @@ public:
         // Read
         read();
 
-        // Check if ready for callback
-        if (_deviceDataChangeCB && Raft::isTimeout(millis(), _deviceDataChangeCBLastTime, _deviceDataChangeCBMinTime))
+        // Log the sample rate now and then (10 or 80 samples/s depending on the HX711 RATE pin)
+        if (Raft::isTimeout(millis(), _rateLogLastMs, RATE_LOG_INTERVAL_MS))
+        {
+            if (_rateLogLastMs != 0)
+                LOG_I(MODULE_PREFIX, "sample rate %.1f/s", _sampleCount * 1000.0f / RATE_LOG_INTERVAL_MS);
+            _sampleCount = 0;
+            _rateLogLastMs = millis();
+        }
+
+        // Callback with each new sample (not the moving average) so that a subscriber - the opener's force
+        // cutoff - sees a change in force as soon as it is measured
+        if (_deviceDataChangeCB && _newSample && Raft::isTimeout(millis(), _deviceDataChangeCBLastTime, _deviceDataChangeCBMinTime))
         {
             // Buffer
             std::vector<uint8_t> data;
-            formDeviceDataResponse(data);
+            formDeviceDataResponse(data, true);
+            _newSample = false;
 
             // Callback
             _deviceDataChangeCB(_deviceTypeIdx, data, _deviceDataChangeCBInfo);
@@ -275,6 +286,15 @@ private:
     // Data filter
     SimpleMovingAverage<NUM_AVG_LOOPS, int32_t, int64_t> _filter;
 
+    // Latest sample and whether it has been reported to the data callback
+    int32_t _latestReading = 0;
+    bool _newSample = false;
+
+    // Sample rate logging
+    static const uint32_t RATE_LOG_INTERVAL_MS = 60000;
+    uint32_t _sampleCount = 0;
+    uint32_t _rateLogLastMs = 0;
+
     // Decode function and state
     DeviceTypeRecordDecodeFn _pDecodeFn = nullptr;
     uint32_t _pollDataSizeBytes = 0;
@@ -353,6 +373,9 @@ private:
 
         // Filter
         _filter.sample(adcReading);
+        _latestReading = adcReading;
+        _newSample = true;
+        _sampleCount++;
 
         // Update validity
         _valueValid = true;
@@ -367,13 +390,13 @@ private:
     }
 
     // Form device data response
-    void formDeviceDataResponse(std::vector<uint8_t>& data) const
+    void formDeviceDataResponse(std::vector<uint8_t>& data, bool latestSample = false) const
     {
-        // Get average and store in format expected by conversion function
+        // Get the average (or the latest sample) and store in format expected by conversion function
         uint16_t timeVal = (uint16_t)(_readLastMs & 0xFFFF);
         data.push_back((timeVal >> 8) & 0xFF);
         data.push_back(timeVal & 0xFF);
-        uint32_t value = _filter.getAverage();
+        uint32_t value = latestSample ? (uint32_t)_latestReading : (uint32_t)_filter.getAverage();
         data.push_back(value >> 24);
         data.push_back((value >> 16) & 0xFF);
         data.push_back((value >> 8) & 0xFF);

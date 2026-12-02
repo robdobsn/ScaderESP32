@@ -88,17 +88,27 @@ void MotorMechanism::setup(DeviceManager* pDevMan, RaftJsonIF& config)
                                 &deviceData, sizeof(deviceData), 1, _decodeStateHX711) == 0)
                         return;
 
-                    // Store raw force value - this allows getMeasuredForceN to return the force relative to the offset
-                    _rawForceN = deviceData.force;
+                    // Each callback is a single new sample (not an average) so the cutoff reacts quickly. The
+                    // displayed force (getRawForceN/getMeasuredForceN) is a short moving average of the samples
+                    _rawForceN = _rawForceAvg.sample(deviceData.force);
+                    float sampleForceN = deviceData.force - _forceOffsetN;
 
-                    // Check if the abs value of the measured force is greater than the threshold, if so stop the motor
-                    if ((std::abs(getMeasuredForceN()) > _forceThresholdN) && isMotorActive())
+                    // Force cutoff: stop the motor when FORCE_TRIP_SAMPLES consecutive samples exceed the
+                    // threshold (more than one so a single noisy sample doesn't stop the door)
+                    if (std::abs(sampleForceN) > _forceThresholdN)
                     {
-                        stop();
-
-#ifdef WARN_FORCE_THRESHOLD_EXCEEDED
-                        LOG_W(MODULE_PREFIX, "STOPPING Force threshold exceeded %.2fN", deviceData.force);
-#endif
+                        if (_forceOverThresholdCount < FORCE_TRIP_SAMPLES)
+                            _forceOverThresholdCount++;
+                        if ((_forceOverThresholdCount >= FORCE_TRIP_SAMPLES) && isMotorActive())
+                        {
+                            stop();
+                            _forceStopEvent = true;
+                            LOG_W(MODULE_PREFIX, "STOPPING force %.2fN exceeds threshold %.2fN", sampleForceN, _forceThresholdN);
+                        }
+                    }
+                    else
+                    {
+                        _forceOverThresholdCount = 0;
                     }
                     // Debug
 #ifdef DEBUG_FORCE_DEVICE_CALLBACK
@@ -106,7 +116,7 @@ void MotorMechanism::setup(DeviceManager* pDevMan, RaftJsonIF& config)
                             deviceTypeIdx, data.size(), pCallbackInfo, deviceData.timeMs, getMeasuredForceN(), _rawForceN);
 #endif
                 },
-                50
+                0
             );
 
 
@@ -120,6 +130,10 @@ void MotorMechanism::setup(DeviceManager* pDevMan, RaftJsonIF& config)
 // @brief Loop
 void MotorMechanism::loop()
 {
+    // Track when the motor was last active (for isMotionIdleForMs)
+    if (isMotorActive())
+        _lastMotorActiveMs = millis();
+
     // Debug
 #ifdef DEBUG_SENSOR_ANGLE
     if (Raft::isTimeout(millis(), _debugLastPrintTimeMs, 1000))
@@ -208,7 +222,7 @@ void MotorMechanism::moveToAngleDegs(float angleDegrees, float movementSpeedDegr
     // Form command
     float reqDegsPerSec = movementSpeedDegreesPerSec == 0 ? _reqMotorSpeedDegsPerSec : movementSpeedDegreesPerSec;
 #ifdef USE_STEPWISE_MOVEMENT_STEPS_PER_DEGREE
-    String moveCmd = R"({"cmd":"motion","stop":1,"clearQ":1,"ramped":0,"steps":1,"rel":1,"nosplit":1,"speed":__SPEED__,"speedOk":1,"pos":[{"a":0,"p":__POS__}]})";
+    String moveCmd = R"({"cmd":"motion","mode":"pos-rel-steps","imm":true,"noHome":true,"nosplit":true,"speed":"__SPEED__sps","pos":[__POS__]})";
     moveCmd.replace("__POS__", String(angleDiffDegrees * USE_STEPWISE_MOVEMENT_STEPS_PER_DEGREE));
     moveCmd.replace("__SPEED__", String(reqDegsPerSec * USE_STEPWISE_MOVEMENT_STEPS_PER_DEGREE));
     // Debug
@@ -217,7 +231,14 @@ void MotorMechanism::moveToAngleDegs(float angleDegrees, float movementSpeedDegr
                 angleDiffDegrees, angleDiffDegrees * STEPS_PER_DEGREE, 
                 reqDegsPerSec, reqDegsPerSec * STEPS_PER_DEGREE);
 #else
-    String moveCmd = R"({"cmd":"motion","stop":1,"clearQ":1,"rel":1,"nosplit":1,"speed":__SPEED__,"speedOk":1,"pos":[{"a":0,"p":__POS__}]})";
+    // RaftMotorControl motion command (format since its MotionArgs rework, Jan 2026):
+    //  - mode rel: relative move in axis units (degrees: unitsPerRot 360); "pos" is an array of numbers per axis
+    //  - imm: stop the current motion and clear the queue first (was "stop":1,"clearQ":1)
+    //  - noHome: the opener never homes (moves are relative to the measured angle). Without it, a move after a
+    //    mid-motion stop (e.g. the force cutoff) is refused with "homing required"
+    //  - speed "<n>ups": units per second; a bare number would mean a percentage of maxSpeedUps. As before, the
+    //    planner caps it at the axis maxSpeedUps
+    String moveCmd = R"({"cmd":"motion","mode":"rel","imm":true,"noHome":true,"nosplit":true,"speed":"__SPEED__ups","pos":[__POS__]})";
     moveCmd.replace("__POS__", String(angleDiffDegrees));
     moveCmd.replace("__SPEED__", String(reqDegsPerSec));
     // Debug
@@ -228,10 +249,15 @@ void MotorMechanism::moveToAngleDegs(float angleDegrees, float movementSpeedDegr
 
 
     // Send command
-    pMotor->sendCmdJSON(moveCmd.c_str());
+    RaftRetCode rc = pMotor->sendCmdJSON(moveCmd.c_str());
+    if (rc != RAFT_OK)
+        LOG_W(MODULE_PREFIX, "moveToAngleDegs: motion command failed %d cmd %s", (int)rc, moveCmd.c_str());
 
     // Reset check on motor stopped
     _lastMotorStoppedCheckTimeMs = millis();
+    _lastMotorActiveMs = millis();
+    _forceOverThresholdCount = 0;
+    _forceStopEvent = false;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -242,7 +268,10 @@ void MotorMechanism::stop()
     RaftDevice* pMotor = getMotorDevice();
     if (!pMotor)
         return;
-    pMotor->sendCmdJSON(R"({"cmd":"motion","stop":1,"clearQ":1,"en":0})");
+    // Stop motion, clear the queue and disable the motor (RaftMotorControl "stop" command)
+    RaftRetCode rc = pMotor->sendCmdJSON(R"({"cmd":"stop","disableMotors":true})");
+    if (rc != RAFT_OK)
+        LOG_W(MODULE_PREFIX, "stop: motor stop command failed %d", (int)rc);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////

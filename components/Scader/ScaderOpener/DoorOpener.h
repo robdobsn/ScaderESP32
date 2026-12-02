@@ -71,9 +71,44 @@ private:
     static const uint32_t DEFAULT_DOOR_TIME_TO_OPEN_SECS = 8;
     uint32_t _doorRemainOpenTimeSecs = DEFAULT_DOOR_REMAIN_OPEN_TIME_SECS;
     uint32_t _doorTimeToOpenSecs = DEFAULT_DOOR_TIME_TO_OPEN_SECS;
-    static const int32_t DOOR_CLOSED_ANGLE_ADDITIONAL_DEGS = 0;
     static const int32_t DOOR_CLOSED_ANGLE_TOLERANCE_DEGS = 2;
     static const int32_t DOOR_OPEN_ANGLE_TOLERANCE_DEGS = 5;
+
+    // Two-stage close: the last few degrees need more force (friction between the door and the jamb) so the
+    // close runs at normal speed/current to _closeFinalDegs short of closed, then a final approach at a lower
+    // speed (more stepper torque) and higher current, aimed _closeOvershootDegs past the closed angle (fully shut
+    // reads a few degrees beyond the configured closed angle). Current is restored when the close ends
+    float _normalMotorCurrentAmps = 0.25f;
+    float _closeFinalDegs = 10.0f;
+    float _closeFinalSpeedDegsPerSec = 6.0f;
+    float _closeFinalCurrentAmps = 0.4f;
+    float _closeOvershootDegs = 4.0f;
+    // Force cutoff for the final stage (pushing against the jamb friction reads ~8N) - the normal threshold
+    // applies to the rest of the travel
+    float _normalForceThresholdN = 8.0f;
+    float _closeFinalForceThresholdN = 12.0f;
+    bool _closingFinalStage = false;
+    bool _finalCurrentApplied = false;
+    void startCloseFinalStage(const String& debugMsg);
+    void restoreNormalCurrent();   // also restores the normal force threshold
+
+    // Motion is treated as finished when the motor has been idle this long
+    static const uint32_t MOTION_IDLE_MS = 500;
+
+    // Obstruction handling. A close that stops short of closed, or a move stopped by the force cutoff, puts the
+    // door in DOOR_STATE_OBSTRUCTED. Once the door has been still for the settle time (shorter after a close
+    // that stopped short, longer after the force cutoff - someone may be holding the door) the close is retried,
+    // at most MAX_CLOSE_RETRIES times (and only if in or out is enabled). Then it stays Obstructed until the door
+    // is moved to closed or open by hand, or a trigger opens it
+    static const uint32_t MAX_CLOSE_RETRIES = 2;
+    static const uint32_t OBSTRUCTED_RETRY_SETTLE_MS = 5000;
+    static const uint32_t OBSTRUCTED_FORCE_SETTLE_MS = 10000;
+    static constexpr float OBSTRUCTED_STILL_DEGS = 1.0f;
+    uint32_t _closeRetries = 0;
+    uint32_t _obstructedSettleMs = OBSTRUCTED_RETRY_SETTLE_MS;
+    float _obstructedLastAngleDegs = 0;
+    uint32_t _obstructedStillSinceMs = 0;
+    bool _obstructedGaveUp = false;
 
     // Conservatory button
     DebounceButton _conservatoryButton;
@@ -89,6 +124,7 @@ private:
     // Helpers
     void clear();
     void serviceDoorState();
+    void enterObstructed(bool forceStop, const String& debugMsg);
     void onConservatoryButtonPressed(int isActive, uint32_t timeSinceLastPressMs, uint16_t repeatCount);
     void onConservatoryPIRChanged(bool isActive, uint32_t timeSinceLastChange);
     void onKitchenPIRChanged(bool isActive);

@@ -41,7 +41,8 @@ public:
             spi_bus_remove_device(_spiDeviceHandle);
             _spiDeviceHandle = nullptr;
         }
-        spi_bus_free(SPI_HOST);
+        if (_spiBusInitialised)
+            spi_bus_free(SPI_HOST);
     }
 
     /// @brief Create function for device factory
@@ -90,9 +91,10 @@ public:
         esp_err_t espErr = spi_bus_initialize(SPI_HOST, &buscfg, SPI_DMA_DISABLED);
         if (espErr != ESP_OK)
         {
-            LOG_E(MODULE_PREFIX, "setup: spi_bus_initialize failed %d clockPin %d dataPin %d", espErr, _clockPin, _dataPin);
+            LOG_E(MODULE_PREFIX, "setup: spi_bus_initialize failed %s clockPin %d dataPin %d", esp_err_to_name(espErr), _clockPin, _dataPin);
             return;
         }
+        _spiBusInitialised = true;
 
         // Set up the SPI device
         spi_device_interface_config_t devCfg =
@@ -109,7 +111,10 @@ public:
             .input_delay_ns = 0,
             .sample_point = SPI_SAMPLING_POINT_PHASE_0,
             .spics_io_num=-1,
-            .flags = 0,
+            // Half duplex, receive only: the read is 25 clocks (24 data bits plus one to select channel A, gain 128)
+            // and ESP-IDF 6.1 rejects a full-duplex transfer whose TX leaves 1 bit over a byte (ESP32-S3 minimum is
+            // 2 - SPI_LL_TX_MINI_EXTRA_BITS) with ESP_ERR_NOT_SUPPORTED; RX allows 1
+            .flags = SPI_DEVICE_HALFDUPLEX,
             .queue_size=3,
             .pre_cb = nullptr,
             .post_cb = nullptr
@@ -117,13 +122,22 @@ public:
         esp_err_t ret = spi_bus_add_device(SPI_HOST, &devCfg, &_spiDeviceHandle);
         if (ret != ESP_OK)
         {
-            LOG_E(MODULE_PREFIX, "spi_bus_add_device failed");
+            LOG_E(MODULE_PREFIX, "setup: spi_bus_add_device failed %s", esp_err_to_name(ret));
             return;
         }
 
-        // Get the decode function
+        // Get the device type index and decode function. The index must be looked up: it depends on which records
+        // the build includes (DeviceTypeSources.json), and data is routed to subscribers by it
         DeviceTypeRecord deviceTypeRecord;
-        deviceTypeRecords.getDeviceInfo(_deviceTypeIdx, deviceTypeRecord);
+        DeviceTypeIndexType deviceTypeIdx = DEVICE_TYPE_INDEX_INVALID;
+        if (!deviceTypeRecords.getDeviceInfo(String("HX711"), deviceTypeRecord, deviceTypeIdx) ||
+                (deviceTypeIdx == DEVICE_TYPE_INDEX_INVALID))
+        {
+            LOG_E(MODULE_PREFIX, "setup: HX711 device type record not found");
+            return;
+        }
+        _deviceTypeIdx = deviceTypeIdx;
+        setDeviceTypeIndex(_deviceTypeIdx);
         _pDecodeFn = deviceTypeRecord.pollResultDecodeFn;
         _pollDataSizeBytes = deviceTypeRecord.pollDataSizeBytes;
 
@@ -276,6 +290,11 @@ private:
     uint32_t _deviceDataChangeCBLastTime = 0;
     uint32_t _deviceTypeIdx = 0;
 
+    // SPI bus state and read error logging
+    bool _spiBusInitialised = false;
+    uint32_t _readErrLastLogMs = 0;
+    uint32_t _readErrCount = 0;
+
     // Debug
     uint32_t _debugLastMs = 0;
 
@@ -295,8 +314,8 @@ private:
             .flags = 0,
             .cmd = 0,
             .addr = 0,
-            .length = 25 /* bits */,
-            .rxlength = 0 /* bits */,
+            .length = 0 /* bits - nothing sent */,
+            .rxlength = 25 /* bits */,
             .override_freq_hz = 0,
             .user = NULL,
             .tx_buffer = NULL,
@@ -313,7 +332,12 @@ private:
         err = spi_device_transmit(_spiDeviceHandle, &spiTransaction);
         if (err != ESP_OK)
         {
-            LOG_E(MODULE_PREFIX, "read: spi_device_transmit failed");
+            if (Raft::isTimeout(millis(), _readErrLastLogMs, 5000))
+            {
+                LOG_E(MODULE_PREFIX, "read: spi_device_transmit failed %s (%u failures)", esp_err_to_name(err), (unsigned)_readErrCount + 1);
+                _readErrLastLogMs = millis();
+            }
+            _readErrCount++;
             spi_device_release_bus(_spiDeviceHandle);
             return;
         }

@@ -49,9 +49,9 @@ void MotorMechanism::setup(DeviceManager* pDevMan, RaftJsonIF& config)
 
                     // Decode device data
                     poll_AS5600 deviceData;
-                    DeviceTypeRecordDecodeFn pDecodeFn = deviceTypeRecords.getPollDecodeFn(deviceTypeIdx);
-                    if (pDecodeFn)
-                        pDecodeFn(data.data(), data.size(), &deviceData, sizeof(deviceData), 1, _decodeStateAs5600);
+                    if (deviceTypeRecords.decodePollData(deviceTypeIdx, data.data(), data.size(),
+                                &deviceData, sizeof(deviceData), 1, _decodeStateAs5600) == 0)
+                        return;
 
                     // Take the angle semaphore and update the angle
                     if (_angleUpdateSemaphore && (xSemaphoreTake(_angleUpdateSemaphore, 10) == pdTRUE))
@@ -84,9 +84,9 @@ void MotorMechanism::setup(DeviceManager* pDevMan, RaftJsonIF& config)
 
                     // Decode device data
                     poll_HX711 deviceData;
-                    DeviceTypeRecordDecodeFn pDecodeFn = deviceTypeRecords.getPollDecodeFn(deviceTypeIdx);
-                    if (pDecodeFn)
-                        pDecodeFn(data.data(), data.size(), &deviceData, sizeof(deviceData), 1, _decodeStateHX711);
+                    if (deviceTypeRecords.decodePollData(deviceTypeIdx, data.data(), data.size(),
+                                &deviceData, sizeof(deviceData), 1, _decodeStateHX711) == 0)
+                        return;
 
                     // Store raw force value - this allows getMeasuredForceN to return the force relative to the offset
                     _rawForceN = deviceData.force;

@@ -63,6 +63,7 @@ void ScaderBTHome::setup()
                     String deviceTypeName = "BLEBTHome";
                     deviceTypeRecords.getDeviceInfo(deviceTypeName, deviceTypeRecord, deviceTypeIdx);
                     _pDecodeFn = deviceTypeRecord.pollResultDecodeFn;
+                    _pollDataSizeBytes = deviceTypeRecord.pollDataSizeBytes;
 
 #ifdef DEBUG_SCADER_BTHOME
                     LOG_I(MODULE_PREFIX, "deviceStatusChangeCB %s devTypeIdx %d (deviceRec %d) %p", 
@@ -159,7 +160,9 @@ String ScaderBTHome::getStatusBodyJSON() const
         poll_BLEBTHome deviceData;
         if (!_pDecodeFn)
             continue;
-        uint32_t recsDecoded = _pDecodeFn(bthomeUpdate.msgData.data(), bthomeUpdate.msgData.size(),
+        // BTHome adverts vary in length: the helper pads a short one to the record size (unpadded, it decodes to nothing)
+        uint32_t recsDecoded = DeviceTypeRecords::decodePollData(_pDecodeFn, _pollDataSizeBytes,
+                    bthomeUpdate.msgData.data(), bthomeUpdate.msgData.size(),
                     &deviceData, sizeof(deviceData), 1, _decodeState);
 
 #ifdef DEBUG_SCADER_BTHOME

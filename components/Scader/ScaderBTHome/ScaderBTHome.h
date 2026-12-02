@@ -71,6 +71,7 @@ private:
 
     // Decode function for BTHome device data
     DeviceTypeRecordDecodeFn _pDecodeFn = nullptr;
+    uint32_t _pollDataSizeBytes = 0;
     mutable RaftBusDeviceDecodeState _decodeState;
 
     // Helper

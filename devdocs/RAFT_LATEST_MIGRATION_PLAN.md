@@ -1,6 +1,6 @@
 # Plan: move ScaderESP32 to the latest Raft libraries
 
-Status: in progress, 2026-12-02. Steps 1, 3.1 and 3.2 are done in this repo (uncommitted) and build-verified against Raft `main` for all four SysTypes. Nothing has been flashed.
+Status: in progress, 2026-12-02. Steps 1, 2, 3.1 and 3.2 are done in this repo and build-verified against Raft `main` for all four SysTypes. Nothing has been flashed.
 
 ## Summary
 
@@ -82,7 +82,12 @@ Delete the `DEV_TYPE_JSON_FILES` line from `systypes/Common/features.cmake`.
 - Listing records keeps flash down and makes the dependency visible.
 - If a board gains an I2C sensor, add its record in that SysType's own `DeviceTypeSources.json`, not in Common.
 
-### 2. Use the padded decode helpers (recommended)
+### 2. Use the padded decode helpers (done)
+
+Done: BTHome and DeviceHX711 call the static `DeviceTypeRecords::decodePollData(decodeFn, pollDataSizeBytes, ...)` (they now keep `_pollDataSizeBytes` alongside `_pDecodeFn`), and MotorMechanism calls `deviceTypeRecords.decodePollData(deviceTypeIdx, ...)`. All keep `maxRecCount` 1, so they decode the same (first) record as before, and nothing is allocated on the bus task unless a record is short. MotorMechanism now skips an update when nothing decodes (the poll structs have no initialisers, so it used to act on uninitialised values), and DeviceHX711 zero-initialises its struct. DeviceMMWave keeps a decode function but never calls it, so it is unchanged. Image growth: under 400 bytes.
+
+Original plan:
+
 
 Replace direct `_pDecodeFn(...)` / `pDecodeFn(...)` calls with the RaftCore helpers. Pass the record's `pollDataSizeBytes` with the static overloads where a cached decode function is kept.
 
@@ -229,7 +234,7 @@ Between stages, wait at least a few hours and check that the alerts and Grafana 
 | Step | Estimate |
 |---|---|
 | Step 1 | done |
-| Step 2 | about 2 h including a BTHome bench check |
+| Step 2 | done (code); BTHome bench check still to do |
 | Step 3.1 | done |
 | Step 3.2 | done |
 | Step 3.3 | about 1 day in RaftCore, including tests |

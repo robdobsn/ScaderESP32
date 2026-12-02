@@ -125,6 +125,7 @@ public:
         DeviceTypeRecord deviceTypeRecord;
         deviceTypeRecords.getDeviceInfo(_deviceTypeIdx, deviceTypeRecord);
         _pDecodeFn = deviceTypeRecord.pollResultDecodeFn;
+        _pollDataSizeBytes = deviceTypeRecord.pollDataSizeBytes;
 
         // Set initialised
         _isInitialised = true;
@@ -219,9 +220,9 @@ public:
         formDeviceDataResponse(data);
 
         // Decode device data
-        poll_HX711 deviceData;
-        if (_pDecodeFn)
-            _pDecodeFn(data.data(), data.size(), &deviceData, sizeof(deviceData), 1, const_cast<RaftBusDeviceDecodeState&>(_decodeState));
+        poll_HX711 deviceData = {};
+        DeviceTypeRecords::decodePollData(_pDecodeFn, _pollDataSizeBytes, data.data(), data.size(),
+                    &deviceData, sizeof(deviceData), 1, const_cast<RaftBusDeviceDecodeState&>(_decodeState));
         return deviceData.force;
     }
 
@@ -262,6 +263,7 @@ private:
 
     // Decode function and state
     DeviceTypeRecordDecodeFn _pDecodeFn = nullptr;
+    uint32_t _pollDataSizeBytes = 0;
     RaftBusDeviceDecodeState _decodeState;
 
     // Read rate

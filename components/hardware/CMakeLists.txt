@@ -9,6 +9,5 @@ idf_component_register(
                   "Helpers"
                 REQUIRES
                   RaftCore
-                  RaftI2C
                   RaftMotorControl
                 )

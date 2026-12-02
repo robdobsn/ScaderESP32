@@ -3,17 +3,24 @@
 # It must be a literal version on one line as it is also read by the raft command line tool
 set(ESP_IDF_VERSION "6.1")
 
-# RaftCore device types
-set(DEV_TYPE_JSON_FILES "devtypes/DeviceTypeRecords.json")
+# Device types are compiled in from the records chosen in DeviceTypeSources.json (in this folder)
+# Scader loads no device type files at runtime, so leave out RaftCore's runtime (attribute-list) decoders
+# and the custom decode/init code interpreter (saves about 19 KB of flash)
+set(RAFT_RUNTIME_DECODE OFF)
+set(RAFT_RUNTIME_DECODE_CODE OFF)
 
 # Raft components
 set(RAFT_COMPONENTS
     RaftCore@main
     RaftSysMods@main
-    RaftI2C@main
     RaftMotorControl@main
     RaftWebServer@main
 )
+
+# RaftI2C (about 70 KB of flash) is left out by default. A SysType with an I2C bus opts in from its own
+# features.cmake with:
+#   list(APPEND RAFT_COMPONENTS RaftI2C@main)
+#   add_compile_definitions(SCADER_BUS_I2C)       # registers the I2C bus in main.cpp
 
 # File system
 set(FS_TYPE "littlefs")

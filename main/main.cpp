@@ -33,6 +33,9 @@
 #include "RaftBusSystem.h"
 #include "DeviceFactory.h"
 #include "BusBLE.h"
+#ifdef SCADER_BUS_I2C
+#include "BusI2C.h"
+#endif
 
 #ifdef FEATURE_INCLUDE_SCADER_TEST_SYS_MOD
 #include "ScaderTest.h"
@@ -52,8 +55,10 @@ extern "C" void app_main(void)
     // Register WebServer
     RegisterSysMods::registerWebServer(raftCoreApp.getSysManager(), true);
 
-    // Register BusI2C
+#ifdef SCADER_BUS_I2C
+    // Register BusI2C (only SysTypes with an I2C bus include RaftI2C - see their features.cmake)
     raftBusSystem.registerBus("I2C", BusI2C::createFn);
+#endif
     
     // Register BusSerial
     raftBusSystem.registerBus("Serial", BusSerial::createFn);

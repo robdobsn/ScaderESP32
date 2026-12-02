@@ -1,0 +1,8 @@
+{
+    "sources": {
+        "raftcore": { "bundled": true }
+    },
+    "builtin": {
+        "include": ["raftcore:AS5600", "raftcore:HX711", "raftcore:BLEBTHome"]
+    }
+}

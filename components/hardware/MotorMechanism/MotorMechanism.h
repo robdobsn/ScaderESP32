@@ -12,7 +12,6 @@
 #include "RaftArduino.h"
 #include "MotorControl.h"
 #include "BusSerial.h"
-#include "BusI2C.h"
 #include "MovingRate.h"
 #include "DeviceManager.h"
 

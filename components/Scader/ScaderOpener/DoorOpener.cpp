@@ -204,6 +204,7 @@ void DoorOpener::startDoorOpening(String debugMsg)
 {
     // A new opening (a trigger, button or API) starts afresh
     _closeRetries = 0;
+    _moveCorrections = 0;
     _closingFinalStage = false;
     restoreNormalCurrent();
 
@@ -430,8 +431,22 @@ void DoorOpener::serviceDoorState()
             // The move finished (the motor's own busy flag, not a measured speed: the motor runs at its axis
             // maximum, which can be well below the requested speed) without reaching open
             else if (_motorMechanism.isMotionIdleForMs(MOTION_IDLE_MS))
-                setOpenerState(DOOR_STATE_AJAR, "serviceDoorState door stopped opening at " + 
-                            String(_motorMechanism.getMeasuredAngleDegs(), 1));
+            {
+                // Came up short - top up the move from the measured angle
+                float shortByDegs = std::abs(_doorOpenAngleDegs - _motorMechanism.getMeasuredAngleDegs());
+                if ((_moveCorrections < MAX_MOVE_CORRECTIONS) && (shortByDegs > MOVE_CORRECTION_MIN_DEGS))
+                {
+                    _moveCorrections++;
+                    LOG_I(MODULE_PREFIX, "serviceDoorState opening %.1fdegs short at %.1f - correction %d",
+                                shortByDegs, _motorMechanism.getMeasuredAngleDegs(), _moveCorrections);
+                    _motorMechanism.moveToAngleDegs(_doorOpenAngleDegs);
+                }
+                else
+                {
+                    setOpenerState(DOOR_STATE_AJAR, "serviceDoorState door stopped opening at " + 
+                                String(_motorMechanism.getMeasuredAngleDegs(), 1));
+                }
+            }
             break;
         case DOOR_STATE_CLOSING:
             // Check if reached closed position - in the final stage the push (with the higher current) continues
@@ -439,6 +454,13 @@ void DoorOpener::serviceDoorState()
             if (!_closingFinalStage && 
                         _motorMechanism.isNearTargetAngle(_doorClosedAngleDegs, 100, -DOOR_CLOSED_ANGLE_TOLERANCE_DEGS))
                 setOpenerState(DOOR_STATE_CLOSED, "serviceDoorState door at closed pos");
+            // Force cutoff in the final stage at the closed position is the door being pushed against the frame
+            // (overnight logs: ~12.5N at ~97degs every close) - that is closed, not obstructed
+            else if (_closingFinalStage &&
+                        _motorMechanism.isNearTargetAngle(_doorClosedAngleDegs, 100, -DOOR_CLOSED_ANGLE_TOLERANCE_DEGS) &&
+                        _motorMechanism.getAndClearForceStopEvent())
+                setOpenerState(DOOR_STATE_CLOSED, "serviceDoorState door pushed closed at " + 
+                            String(_motorMechanism.getMeasuredAngleDegs(), 1));
             // Force cutoff stopped the motor - wait for the door to be left alone
             else if (_motorMechanism.getAndClearForceStopEvent())
                 enterObstructed(true, "serviceDoorState force cutoff while closing" + 

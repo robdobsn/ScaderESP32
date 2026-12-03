@@ -95,6 +95,12 @@ private:
     // Motion is treated as finished when the motor has been idle this long
     static const uint32_t MOTION_IDLE_MS = 500;
 
+    // Fast moves come up short (overnight logs: opens stopped ~6.5 degs short at 160.5 of 167, close stage 1
+    // ~6.7 degs short) so a move that ends more than this short of the target is topped up from the measured angle
+    static const uint32_t MAX_MOVE_CORRECTIONS = 2;
+    static constexpr float MOVE_CORRECTION_MIN_DEGS = 3.0f;
+    uint32_t _moveCorrections = 0;
+
     // Obstruction handling. A close that stops short of closed, or a move stopped by the force cutoff, puts the
     // door in DOOR_STATE_OBSTRUCTED. Once the door has been still for the settle time (shorter after a close
     // that stopped short, longer after the force cutoff - someone may be holding the door) the close is retried,

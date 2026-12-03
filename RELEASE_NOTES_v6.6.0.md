@@ -80,6 +80,5 @@ Tested on openerconservatory, at the door and over a night of normal use.
 
 ## Known issues
 
-- **ScaderMarbleRun** still sends the old RaftMotorControl motion commands, so its motor won't move on these libraries. Don't update a MarbleRun device until it is ported.
 - **ScaderOpener's PIR sensors** false-trigger in bright sunlight. This is a sensor limitation; the planned fix is an mmWave radar sensor such as the HLK-LD2410.
 - **Raft library versions aren't pinned;** the build uses `@main`. To rebuild this release exactly, check out the library commits listed above.

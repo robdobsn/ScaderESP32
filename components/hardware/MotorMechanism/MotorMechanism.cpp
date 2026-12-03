@@ -219,6 +219,15 @@ void MotorMechanism::moveToAngleDegs(float angleDegrees, float movementSpeedDegr
     // Calculate the difference to required angle
     float angleDiffDegrees = angleDegrees - currentAngleDegrees;
 
+    // Backlash compensation: a move in the opposite direction to the last one first takes up the slack
+    int moveDirn = angleDiffDegrees > 0 ? 1 : (angleDiffDegrees < 0 ? -1 : 0);
+    float backlashCompDegs = 0;
+    if ((moveDirn != 0) && (_lastMoveDirn != 0) && (moveDirn != _lastMoveDirn))
+        backlashCompDegs = moveDirn * _backlashDegs;
+    if (moveDirn != 0)
+        _lastMoveDirn = moveDirn;
+    angleDiffDegrees += backlashCompDegs;
+
     // Form command
     float reqDegsPerSec = movementSpeedDegreesPerSec == 0 ? _reqMotorSpeedDegsPerSec : movementSpeedDegreesPerSec;
 #ifdef USE_STEPWISE_MOVEMENT_STEPS_PER_DEGREE
@@ -242,9 +251,9 @@ void MotorMechanism::moveToAngleDegs(float angleDegrees, float movementSpeedDegr
     moveCmd.replace("__POS__", String(angleDiffDegrees));
     moveCmd.replace("__SPEED__", String(reqDegsPerSec));
     // Debug
-    LOG_I(MODULE_PREFIX, "moveToAngleDegs %.2f current %.2fdegs diff %.2fdegs speed %.2fd/s", 
+    LOG_I(MODULE_PREFIX, "moveToAngleDegs %.2f current %.2fdegs diff %.2fdegs (backlash comp %.1f) speed %.2fd/s", 
                 angleDegrees, currentAngleDegrees, 
-                angleDiffDegrees, reqDegsPerSec);
+                angleDiffDegrees, backlashCompDegs, reqDegsPerSec);
 #endif
 
 
@@ -268,6 +277,9 @@ void MotorMechanism::stop()
     RaftDevice* pMotor = getMotorDevice();
     if (!pMotor)
         return;
+    // After a stop the door may be moved by hand so the side the slack is on is unknown
+    _lastMoveDirn = 0;
+
     // Stop motion, clear the queue and disable the motor (RaftMotorControl "stop" command)
     RaftRetCode rc = pMotor->sendCmdJSON(R"({"cmd":"stop","disableMotors":true})");
     if (rc != RAFT_OK)

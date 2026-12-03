@@ -86,6 +86,7 @@ void DoorOpener::setup(DeviceManager* pDevMan, RaftJsonIF& config)
     _motorMechanism.setMaxMotorCurrentAmps(maxMotorCurrentAmps);
     _motorMechanism.setMotorOnTimeAfterMoveSecs(motorOnTimeAfterMoveSecs);
     _motorMechanism.setForceOffsetAndThreshold(forceOffsetN, forceThresholdN);
+    _motorMechanism.setBacklashDegs(config.getDouble("BacklashDegs", 6.5));
 
     // Debug
     // // LOG_I(MODULE_PREFIX, "setup HBridgeEn=%d HBridgePhase=%d HBridgeVissen=%d", _hBridgeEn, _hBridgePhase, _hBridgeVissen);
@@ -459,8 +460,13 @@ void DoorOpener::serviceDoorState()
             else if (_closingFinalStage &&
                         _motorMechanism.isNearTargetAngle(_doorClosedAngleDegs, 100, -DOOR_CLOSED_ANGLE_TOLERANCE_DEGS) &&
                         _motorMechanism.getAndClearForceStopEvent())
+            {
+                // The motor pushed the door against the frame so the slack is on the closing side (the force stop
+                // clears this as the slack is unknown after other stops)
+                _motorMechanism.setSlackDirn(_doorClosedAngleDegs < _doorOpenAngleDegs ? -1 : 1);
                 setOpenerState(DOOR_STATE_CLOSED, "serviceDoorState door pushed closed at " + 
                             String(_motorMechanism.getMeasuredAngleDegs(), 1));
+            }
             // Force cutoff stopped the motor - wait for the door to be left alone
             else if (_motorMechanism.getAndClearForceStopEvent())
                 enterObstructed(true, "serviceDoorState force cutoff while closing" + 

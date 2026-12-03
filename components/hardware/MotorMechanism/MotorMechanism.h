@@ -58,6 +58,12 @@ public:
               forceOffsetN, forceThresholdN);
     }
     void setForceThresholdN(float forceThresholdN) { _forceThresholdN = forceThresholdN; }
+
+    // Backlash (slack in the drive between the motor and the door): a move that reverses direction loses this
+    // much before the door moves, so it is added to such moves. Measured 6.6degs on the conservatory opener
+    void setBacklashDegs(float backlashDegs) { _backlashDegs = backlashDegs; }
+    // Record that the slack is taken up in a direction (e.g. after the motor has pushed the door against the frame)
+    void setSlackDirn(int dirn) { _lastMoveDirn = dirn; }
     float getForceOffsetN() const { return _forceOffsetN; }
     float getForceThresholdN() const { return _forceThresholdN; }
 
@@ -140,6 +146,11 @@ private:
     // Force offset and threshold (newtons)
     float _forceOffsetN = 0;
     float _forceThresholdN = 5;
+
+    // Backlash compensation - direction of the last move (+1/-1, 0 = unknown, e.g. after boot or a stop, when the
+    // door may have been moved by hand so the slack could be on either side)
+    float _backlashDegs = 0;
+    int _lastMoveDirn = 0;
 
     // Decode state
     RaftBusDeviceDecodeState _decodeStateAs5600;

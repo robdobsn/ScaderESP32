@@ -14,7 +14,7 @@
         ],
         "slowSysModMs": 100,
         "pauseWiFiforBLE": 1,
-        "rebootAfterNHours": 24,
+        "rebootAfterNHours": 0,
         "rebootIfDiscMins": 10
     },
     "ProtExchg": {

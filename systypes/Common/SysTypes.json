@@ -15,7 +15,8 @@
         "slowSysModMs": 100,
         "pauseWiFiforBLE": 1,
         "rebootAfterNHours": 0,
-        "rebootIfDiscMins": 10
+        "rebootIfDiscMins": 10,
+        "rebootIfNoRxMins": 10
     },
     "ProtExchg": {
         "RICSerial": {

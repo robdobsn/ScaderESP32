@@ -159,9 +159,11 @@ Options, in order of effort:
 - **Unified publishing.** No change; it is already in ScaderESP32 6.5.x.
 - **Ethernet diagnostics.** Now in RaftCore `main`. Keep `CONFIG_LWIP_STATS=y` in `systypes/ScaderRelays/sdkconfig.defaults`.
 
-### 5. Pin library versions (deferred)
+### 5. Pin library versions (done in v6.7.0)
 
-Deferred 2026-12-02: the libraries stay at `@main` for now. Pinning needs new releases first, because RaftCore v1.69.0 predates the Ethernet diagnostics and RaftI2C v1.26.0 predates identSlots. RaftCore is pinned by a release tag, not a commit, since the build bootstraps from that release's assets. So pinning means tagging RaftCore v1.70.0 and RaftI2C v1.27.0, then pinning those plus RaftSysMods v1.33.0, RaftWebServer v1.20.0 and RaftMotorControl.
+Done 2026-12-05 in ScaderESP32 v6.7.0: RaftCore@v1.72.0, RaftSysMods@v1.34.0, RaftWebServer@v1.20.0, RaftI2C@v1.27.0 and RaftMotorControl@v1.11.2.
+
+Originally deferred 2026-12-02: the libraries stay at `@main` for now. Pinning needs new releases first, because RaftCore v1.69.0 predates the Ethernet diagnostics and RaftI2C v1.26.0 predates identSlots. RaftCore is pinned by a release tag, not a commit, since the build bootstraps from that release's assets. So pinning means tagging RaftCore v1.70.0 and RaftI2C v1.27.0, then pinning those plus RaftSysMods v1.33.0, RaftWebServer v1.20.0 and RaftMotorControl.
 
 
 - `systypes/Common/features.cmake` lists `RaftCore@main` and the other libraries at `@main`. In addition, a `raftdevlibs/` copy silently takes precedence (CMakeLists.txt line 27).

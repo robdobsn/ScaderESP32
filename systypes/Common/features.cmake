@@ -11,15 +11,15 @@ set(RAFT_RUNTIME_DECODE_CODE OFF)
 
 # Raft components
 set(RAFT_COMPONENTS
-    RaftCore@main
-    RaftSysMods@main
-    RaftMotorControl@main
-    RaftWebServer@main
+    RaftCore@v1.72.0
+    RaftSysMods@v1.34.0
+    RaftMotorControl@v1.11.2
+    RaftWebServer@v1.20.0
 )
 
 # RaftI2C (about 70 KB of flash) is left out by default. A SysType with an I2C bus opts in from its own
 # features.cmake with:
-#   list(APPEND RAFT_COMPONENTS RaftI2C@main)
+#   list(APPEND RAFT_COMPONENTS RaftI2C@v1.27.0)
 #   add_compile_definitions(SCADER_BUS_I2C)       # registers the I2C bus in main.cpp
 
 # File system

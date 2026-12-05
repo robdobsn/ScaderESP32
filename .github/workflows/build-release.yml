@@ -32,7 +32,7 @@ on:
         required: false
         default: ""
       version:
-        description: "Version string (semver, no leading v) — defaults to git describe"
+        description: "Version to rebuild (semver, no leading v): builds tag v<version> and publishes to its release. Blank: dev build, no release"
         required: false
         default: ""
 
@@ -135,6 +135,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
+          # A manual run with a version builds that version's tag, so an
+          # existing release can be rebuilt with the current workflow.
+          ref: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.version != '') && needs.resolve.outputs.git_tag || github.ref }}
+          fetch-depth: 0
           submodules: recursive
 
       - name: Mark workspace as a safe Git directory
@@ -145,7 +149,7 @@ jobs:
           set -euo pipefail
           apt-get update
           apt-get install -y --no-install-recommends \
-            pkg-config libudev-dev curl ca-certificates jq gnupg
+            pkg-config libudev-dev libdbus-1-dev curl ca-certificates jq gnupg
 
       - name: Install Node.js 24
         run: |
@@ -273,7 +277,7 @@ jobs:
   release:
     name: Publish release
     needs: [resolve, build]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.version != '' && github.event.inputs.systype == '')
     runs-on: ubuntu-latest
     steps:
       - name: Download all build artifacts
